@@ -10,6 +10,7 @@ import json
 import re
 import sys
 import time
+import urllib.error
 import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -23,10 +24,24 @@ KEEP_PAST_DAYS = 365
 UA = "Mozilla/5.0 (vrede-ical feed builder)"
 
 
-def fetch(url):
+def fetch(url, attempts=4):
+    """GET url, retrying dropped connections and 5xx errors (vrede.be is sometimes flaky)."""
     req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=30) as r:
-        return r.read().decode("utf-8", "replace")
+    for i in range(attempts):
+        try:
+            with urllib.request.urlopen(req, timeout=30) as r:
+                return r.read().decode("utf-8", "replace")
+        except urllib.error.HTTPError as e:
+            if e.code < 500 or i == attempts - 1:
+                raise
+            err = e
+        except OSError as e:  # URLError, RemoteDisconnected, timeouts, resets
+            if i == attempts - 1:
+                raise
+            err = e
+        wait = 10 * 3 ** i  # 10s, 30s, 90s
+        print("retry %d/%d for %s in %ds: %s" % (i + 1, attempts - 1, url, wait, err), file=sys.stderr)
+        time.sleep(wait)
 
 
 def text(fragment):
